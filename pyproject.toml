@@ -1,7 +1,7 @@
 [project]
 name = "knk_whatsapp_ordering_portal_frappe"
 authors = [
-    { name = "kanak", email = "ndm@kanakinfosystems.com"}
+    { name = "Kanak Infosystems", email = "ndm@kanakinfosystems.com"}
 ]
 description = "knk_whatsapp_ordering_portal_frappe"
 requires-python = ">=3.10"
