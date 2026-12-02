@@ -31,10 +31,27 @@ doctype_js = {
     "Item": "public/js/item.js",
 }
 
-# Nightly tidy-up of stale drafts so the queue does not grow forever.
+doc_events = {
+    "Delivery Note": {
+        "on_submit": "knk_whatsapp_ordering_portal_frappe.notify.on_delivery_note_submit",
+    },
+    "Sales Invoice": {
+        "on_submit": "knk_whatsapp_ordering_portal_frappe.notify.on_sales_invoice_submit",
+    },
+    "Payment Entry": {
+        "on_submit": "knk_whatsapp_ordering_portal_frappe.notify.on_payment_entry_submit",
+    },
+    "Sales Order": {
+        "on_submit": "knk_whatsapp_ordering_portal_frappe.notify.on_sales_order_submit",
+    },
+}
+
 scheduler_events = {
     "daily": [
+        # Tidy stale drafts so the review queue reflects real work.
         "knk_whatsapp_ordering_portal_frappe.api.expire_stale_orders",
+        # Nudge dealers whose bills are past due.
+        "knk_whatsapp_ordering_portal_frappe.notify.overdue_payment_reminders",
     ],
 }
 

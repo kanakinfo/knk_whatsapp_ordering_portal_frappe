@@ -21,6 +21,9 @@
   "col_2",
   "delivery_note",
   "extraction_method",
+  "channel",
+  "stt_provider",
+  "transcript",
   "sec_items",
   "items",
   "sec_tot",
@@ -137,6 +140,31 @@
    "fieldtype": "Data",
    "label": "Parsed By",
    "read_only": 1
+  },
+  {
+   "fieldname": "channel",
+   "fieldtype": "Select",
+   "label": "Channel",
+   "options": "text\nvoice",
+   "default": "text",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "Voice orders are held for review by default, because a misheard quantity is expensive and a transcript gives no signal about which words it got wrong."
+  },
+  {
+   "fieldname": "stt_provider",
+   "fieldtype": "Data",
+   "label": "Transcribed By",
+   "read_only": 1,
+   "depends_on": "eval:doc.channel=='voice'"
+  },
+  {
+   "fieldname": "transcript",
+   "fieldtype": "Small Text",
+   "label": "Transcript",
+   "read_only": 1,
+   "depends_on": "eval:doc.channel=='voice'",
+   "description": "What the speech engine heard. Check this against the parsed lines before approving."
   },
   {
    "fieldname": "sec_items",

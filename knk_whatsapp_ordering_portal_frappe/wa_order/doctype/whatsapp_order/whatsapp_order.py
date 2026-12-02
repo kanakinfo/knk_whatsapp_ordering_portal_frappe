@@ -195,8 +195,9 @@ class WhatsAppOrder(Document):
         so.company = settings.company
         so.transaction_date = nowdate()
         so.delivery_date = delivery_date
-        so.currency = self.currency or frappe.get_cached_value(
-            "Company", settings.company, "default_currency")
+        # Keep the Sales Order in the same currency the dealer was quoted.
+        from knk_whatsapp_ordering_portal_frappe.api import selling_currency
+        so.currency = self.currency or selling_currency(settings)
         so.selling_price_list = settings.selling_price_list
         so.order_type = "Sales"
         # Traceability both ways: po_no is visible on print, wa_order_ref links back.

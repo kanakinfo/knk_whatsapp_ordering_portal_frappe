@@ -19,11 +19,22 @@
   "col_2",
   "enforce_credit_limit",
   "enforce_stock",
+  "voice_autopost",
   "stale_order_days",
   "sec_reply",
   "notify_on_approve",
   "agent_url",
-  "agent_token"
+  "agent_token",
+  "sec_notify",
+  "notify_on_dispatch",
+  "notify_on_invoice",
+  "attach_invoice_pdf",
+  "notify_on_payment",
+  "col_notify",
+  "notify_on_order_confirm",
+  "notify_overdue",
+  "overdue_reminder_days",
+  "invoice_print_format"
  ],
  "fields": [
   {
@@ -107,6 +118,13 @@
    "default": "0"
   },
   {
+   "fieldname": "voice_autopost",
+   "fieldtype": "Check",
+   "label": "Let Voice Orders Auto-post",
+   "default": "0",
+   "description": "Off (recommended at first): every transcribed order waits for a human. Turn on once you trust the transcription on your dealers' recordings."
+  },
+  {
    "fieldname": "stale_order_days",
    "fieldtype": "Int",
    "label": "Auto-expire Unreviewed After (days)",
@@ -134,6 +152,69 @@
    "fieldtype": "Password",
    "label": "Agent Shared Token",
    "description": "Must match AGENT_TOKEN on the agent service."
+  },
+  {
+   "fieldname": "sec_notify",
+   "fieldtype": "Section Break",
+   "label": "Dealer Notifications"
+  },
+  {
+   "fieldname": "notify_on_dispatch",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Tell the Dealer When Goods Are Dispatched",
+   "description": "Sent when a Delivery Note is submitted, with vehicle and LR number when they are filled in."
+  },
+  {
+   "fieldname": "notify_on_invoice",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Send the Bill When Invoiced"
+  },
+  {
+   "fieldname": "attach_invoice_pdf",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Attach the Invoice PDF",
+   "depends_on": "notify_on_invoice"
+  },
+  {
+   "fieldname": "notify_on_payment",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Acknowledge Payments Received"
+  },
+  {
+   "fieldname": "col_notify",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "notify_on_order_confirm",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Confirm Orders Raised by the Sales Team",
+   "description": "Orders that came in over WhatsApp are already confirmed by their reply, so those are skipped either way."
+  },
+  {
+   "fieldname": "notify_overdue",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Daily Overdue Payment Reminders",
+   "description": "Needs an approved template: these always fall outside the 24-hour window."
+  },
+  {
+   "fieldname": "overdue_reminder_days",
+   "fieldtype": "Int",
+   "default": "7",
+   "label": "Remind After (days overdue)",
+   "depends_on": "notify_overdue"
+  },
+  {
+   "fieldname": "invoice_print_format",
+   "fieldtype": "Link",
+   "options": "Print Format",
+   "label": "Invoice Print Format",
+   "description": "Used for the PDF sent to dealers. Blank uses Standard."
   }
  ],
  "index_web_pages_for_search": 0,

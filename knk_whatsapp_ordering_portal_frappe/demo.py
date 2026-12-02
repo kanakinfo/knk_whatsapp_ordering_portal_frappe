@@ -843,8 +843,93 @@ def _ensure_brands():
     _log(f"Brands: {len(brands)} ensured")
 
 
+# --- india_compliance support -------------------------------------------
+# When india_compliance is installed it makes HSN/SAC mandatory on Item and
+# validates a minimum digit count (4, 6 or 8, per GST Settings). 8-digit codes
+# satisfy any of those. These are plausible FMCG codes for a demo, not tax
+# advice - a real client's items carry their own.
+HSN_BY_PREFIX = {
+    "FG-BIS": "19053100",   # sweet biscuits
+    "FG-BEV": "22029020",   # fruit-pulp based drinks
+    "FG-DRY": "04012000",   # milk
+    "FG-STP": "15121910",   # refined edible oil
+    "FG-HPC": "34011190",   # soap
+    "FG-SNK": "21069099",   # misc edible preparations
+    "FG-TEA": "09024090",   # tea
+}
+
+HSN_OVERRIDES = {
+    "FG-BEV-006": "22011010",   # packaged drinking water
+    "FG-DRY-003": "04031000",   # curd
+    "FG-DRY-004": "04051000",   # butter
+    "FG-DRY-005": "04061000",   # paneer
+    "FG-STP-002": "15141910",   # mustard oil
+    "FG-STP-003": "10063020",   # basmati rice
+    "FG-STP-004": "11010000",   # wheat flour
+    "FG-STP-005": "07136000",   # toor dal
+    "FG-STP-006": "17019990",   # sugar
+    "FG-HPC-003": "34022090",   # detergent powder
+    "FG-HPC-005": "34022090",   # dishwash
+    "FG-HPC-006": "33061020",   # toothpaste
+    "FG-SNK-001": "20081910",   # potato chips
+    "FG-SNK-002": "20081910",
+    "FG-SNK-005": "19059030",   # corn puffs
+    "FG-TEA-003": "21011200",   # instant coffee
+}
+
+_hsn_cache = {}
+
+
+def _item_has_hsn_field():
+    """True only when india_compliance (or similar) added the field."""
+    try:
+        return bool(frappe.get_meta("Item").get_field("gst_hsn_code"))
+    except Exception:
+        return False
+
+
+def _resolve_hsn(item_code):
+    """A GST HSN Code that exists on THIS site, for this item.
+
+    india_compliance ships the HSN master, but which codes are present varies
+    by version, so every candidate is checked before use and anything missing
+    falls back - a demo installer must not die on a lookup table.
+    """
+    preferred = HSN_OVERRIDES.get(item_code) or \
+        HSN_BY_PREFIX.get(item_code[:6], "21069099")
+    if preferred in _hsn_cache:
+        return _hsn_cache[preferred]
+
+    candidates = [preferred, preferred[:6], preferred[:4]]
+    resolved = None
+    for code in candidates:
+        if code and frappe.db.exists("GST HSN Code", code):
+            resolved = code
+            break
+
+    if not resolved:
+        # Create the preferred code rather than borrowing an unrelated one.
+        try:
+            frappe.get_doc({
+                "doctype": "GST HSN Code",
+                "hsn_code": preferred,
+                "description": "Added by WA order demo data",
+            }).insert(ignore_permissions=True)
+            resolved = preferred
+        except Exception:
+            # Last resort: any existing code, so the install completes.
+            resolved = frappe.db.get_value("GST HSN Code", {}, "name")
+
+    _hsn_cache[preferred] = resolved
+    return resolved
+
+
 def _ensure_items(price_list):
     created = updated = 0
+    needs_hsn = _item_has_hsn_field()
+    if needs_hsn:
+        _log("india_compliance detected - setting HSN/SAC on each item")
+
     for row in DEMO_ITEMS:
         if frappe.db.exists("Item", row["item_code"]):
             doc = frappe.get_doc("Item", row["item_code"])
@@ -861,6 +946,13 @@ def _ensure_items(price_list):
         doc.item_name = row["item_name"]
         if row.get("brand"):
             doc.brand = row["brand"]
+
+        # india_compliance throws from its own validate hook, so
+        # ignore_mandatory does not get us past this - the field must be set.
+        if needs_hsn and not doc.get("gst_hsn_code"):
+            hsn = _resolve_hsn(row["item_code"])
+            if hsn:
+                doc.gst_hsn_code = hsn
 
         # UOM conversions: how many stock UOM one case / dozen represents.
         existing_uoms = {u.uom for u in (doc.uoms or [])}
@@ -885,20 +977,47 @@ def _ensure_items(price_list):
 
 
 def _ensure_item_price(item_code, price_list, rate):
-    existing = frappe.db.get_value(
+    """Create or update the plain list price for an item.
+
+    Filtering on uom in ("", None) does not work: Frappe turns that into
+    SQL `uom IN ('', NULL)`, and NULL never matches an IN list, so a price
+    stored with a NULL uom is missed and the insert then trips ERPNext's
+    duplicate check. Fetch the rows and sort them out in Python instead.
+    """
+    rows = frappe.get_all(
         "Item Price",
-        {"item_code": item_code, "price_list": price_list, "uom": ["in", ["", None]]},
-        "name")
-    if existing:
-        frappe.db.set_value("Item Price", existing, "price_list_rate", flt(rate))
+        filters={"item_code": item_code, "price_list": price_list},
+        fields=["name", "uom", "customer", "valid_from", "valid_upto"],
+    )
+
+    # A row with no UOM and no customer is the plain list price. Do NOT also
+    # require empty dates: ERPNext stamps valid_from when the row is created,
+    # so that condition excluded the very row we meant to update, and the
+    # insert then tripped the duplicate check.
+    plain = [r for r in rows if not r.get("uom") and not r.get("customer")]
+    if plain:
+        frappe.db.set_value("Item Price", plain[0]["name"],
+                            "price_list_rate", flt(rate))
         return
-    frappe.get_doc({
-        "doctype": "Item Price",
-        "item_code": item_code,
-        "price_list": price_list,
-        "price_list_rate": flt(rate),
-        "selling": 1,
-    }).insert(ignore_permissions=True)
+
+    try:
+        frappe.get_doc({
+            "doctype": "Item Price",
+            "item_code": item_code,
+            "price_list": price_list,
+            "price_list_rate": flt(rate),
+            "selling": 1,
+        }).insert(ignore_permissions=True)
+    except Exception as exc:
+        # A client site may hold price rows this does not anticipate. Rather
+        # than leave the item unpriced, update any row that is not tied to a
+        # customer; only give up if there is nothing safe to touch.
+        fallback = [r for r in rows if not r.get("customer")]
+        if fallback:
+            frappe.db.set_value("Item Price", fallback[0]["name"],
+                                "price_list_rate", flt(rate))
+            return
+        _log(f"  could not set price for {item_code}: {exc}")
 
 
 def _ensure_customers():
@@ -909,8 +1028,19 @@ def _ensure_customers():
         or "All Customer Groups"
 
     for row in DEMO_CUSTOMERS:
+        # Most sites name Customer by customer_name, so the docname is
+        # "Sharma General Store", not "CUST-0001". Look both up, or a re-run
+        # creates "Sharma General Store - 1" with the same phone number and
+        # the matcher can no longer tell the two apart.
+        existing = None
         if frappe.db.exists("Customer", row["name"]):
-            doc = frappe.get_doc("Customer", row["name"])
+            existing = row["name"]
+        else:
+            existing = frappe.db.get_value(
+                "Customer", {"customer_name": row["customer_name"]}, "name")
+
+        if existing:
+            doc = frappe.get_doc("Customer", existing)
             updated += 1
         else:
             doc = frappe.new_doc("Customer")
@@ -920,8 +1050,27 @@ def _ensure_customers():
             created += 1
 
         doc.customer_name = row["customer_name"]
-        doc.mobile_no = row["phone"]
         doc.wa_aliases = "\n".join(row.get("aliases") or [])
+
+        # Keep a number someone set by hand - it is usually the phone they
+        # demo from. Re-running this must not quietly point the customer at
+        # the fictional demo number again.
+        if not doc.mobile_no:
+            doc.mobile_no = row["phone"]
+        elif doc.mobile_no != row["phone"]:
+            extras = [n.strip() for n in (doc.get("wa_additional_numbers") or "").splitlines()
+                      if n.strip()]
+            if row["phone"] not in extras:
+                extras.append(row["phone"])
+            doc.wa_additional_numbers = "\n".join(extras)
+
+        # india_compliance wants a GST category; demo retailers are unregistered.
+        if not doc.get("gst_category"):
+            try:
+                if frappe.get_meta("Customer").get_field("gst_category"):
+                    doc.gst_category = "Unregistered"
+            except Exception:
+                pass
 
         if row.get("territory"):
             if not frappe.db.exists("Territory", row["territory"]):
@@ -963,15 +1112,18 @@ def _opening_stock(warehouse):
     if not warehouse:
         _log("Opening stock skipped: no warehouse configured in Settings")
         return
-    if frappe.db.exists("Stock Entry", {"remarks": "WA demo opening stock",
-                                        "docstatus": 1}):
-        _log("Opening stock already posted")
+    # Tag the receipt with its warehouse, so changing the warehouse in
+    # Settings and re-running posts stock to the NEW one instead of
+    # silently reporting that stock is already there.
+    remark = f"WA demo opening stock [{warehouse}]"
+    if frappe.db.exists("Stock Entry", {"remarks": remark, "docstatus": 1}):
+        _log(f"Opening stock already posted to {warehouse}")
         return
     try:
         se = frappe.new_doc("Stock Entry")
         se.stock_entry_type = "Material Receipt"
         se.purpose = "Material Receipt"
-        se.remarks = "WA demo opening stock"
+        se.remarks = remark
         se.posting_date = nowdate()
         for row in DEMO_ITEMS:
             if not row.get("opening_qty"):
@@ -1029,11 +1181,35 @@ def _opening_receivables(company):
             _log(f"  could not post opening due for {customer}: {exc}")
 
     if failed:
-        _log(f"Opening receivables: {posted} posted, {failed} failed. "
-             f"Where it failed, lower that customer's credit limit by hand to "
-             f"demo the credit block.")
+        _log(f"Opening receivables: {posted} posted, {failed} failed")
+        _simulate_outstanding_via_limits()
     else:
         _log(f"Opening receivables: {posted} invoices posted")
+
+
+def _simulate_outstanding_via_limits():
+    """Reproduce the intended available credit without any invoices.
+
+    Posting opening invoices needs a working accounting setup - payment terms,
+    tax templates, GST fields - and that varies too much between sites to rely
+    on. The credit check only cares about (limit - outstanding), so setting the
+    limit to what the available credit was meant to be gives exactly the same
+    behaviour with no accounting at all.
+    """
+    _log("Falling back to credit limits so the credit-block demo still works:")
+    for row in DEMO_CUSTOMERS:
+        limit = flt(row.get("credit_limit"))
+        due = flt(row.get("opening_due"))
+        if limit <= 0 or due <= 0:
+            continue
+        available = max(limit - due, 0)
+        customer = frappe.db.get_value(
+            "Customer", {"customer_name": row["customer_name"]}, "name")
+        if not customer:
+            continue
+        _set_credit_limit(customer, available)
+        _log(f"  {row['customer_name']}: credit limit set to {available:,.0f} "
+             f"(was {limit:,.0f} with {due:,.0f} outstanding)")
 
 
 def install(with_stock=True, with_receivables=True):
@@ -1066,6 +1242,39 @@ def install(with_stock=True, with_receivables=True):
     _log("    5 case sunfield glucose 100g")
     _log("    2 peti amrit mango 200ml")
     _log("    10 packet marie")
+    return "ok"
+
+
+def cleanup_duplicate_customers():
+    """Remove the "<name> - 1" duplicates an earlier run created.
+
+        bench --site <site> execute \\
+          knk_whatsapp_ordering_portal_frappe.demo.cleanup_duplicate_customers
+
+    Only touches duplicates of the demo customers, keeps the oldest of each,
+    and leaves anything with transactions against it alone.
+    """
+    removed = kept = 0
+    for row in DEMO_CUSTOMERS:
+        dupes = frappe.get_all(
+            "Customer",
+            filters={"customer_name": row["customer_name"]},
+            fields=["name", "creation"],
+            order_by="creation asc",
+        )
+        if len(dupes) < 2:
+            continue
+        for dupe in dupes[1:]:
+            try:
+                frappe.delete_doc("Customer", dupe["name"],
+                                  ignore_permissions=True, force=False)
+                removed += 1
+                _log(f"  removed duplicate {dupe['name']}")
+            except Exception as exc:
+                kept += 1
+                _log(f"  kept {dupe['name']} (has transactions): {exc}")
+    frappe.db.commit()
+    _log(f"Removed {removed} duplicate customer(s); {kept} kept.")
     return "ok"
 
 

@@ -63,6 +63,18 @@ frappe.ui.form.on("WhatsApp Order", {
 
     show_blocker_banner(frm) {
         frm.dashboard.clear_comment();
+
+        // A transcript can be wrong in ways nothing downstream can detect,
+        // so put it in front of the operator before anything else.
+        if (frm.doc.channel === "voice" && frm.doc.transcript) {
+            frm.dashboard.add_comment(
+                "🎤 <b>" + __("Voice note") + "</b> — " +
+                __("transcribed by {0}. Check this against the lines below:",
+                   [frappe.utils.escape_html(frm.doc.stt_provider || "?")]) +
+                "<br><i>“" + frappe.utils.escape_html(frm.doc.transcript) + "”</i>",
+                "blue", true
+            );
+        }
         const issues = frm.doc.issues || [];
         const blockers = issues.filter(i => i.severity === "Blocker");
         const warnings = issues.filter(i => i.severity === "Warning");

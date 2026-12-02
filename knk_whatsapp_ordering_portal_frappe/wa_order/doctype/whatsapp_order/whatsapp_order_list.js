@@ -1,5 +1,11 @@
 frappe.listview_settings["WhatsApp Order"] = {
-    add_fields: ["status", "total", "customer", "sales_order"],
+    add_fields: ["status", "total", "customer", "sales_order", "channel"],
+    formatters: {
+        customer(value, df, doc) {
+            const mic = doc.channel === "voice" ? "🎤 " : "";
+            return mic + (value || __("Not identified"));
+        },
+    },
     get_indicator(doc) {
         const map = {
             "Pending": ["Pending", "orange", "status,=,Pending"],

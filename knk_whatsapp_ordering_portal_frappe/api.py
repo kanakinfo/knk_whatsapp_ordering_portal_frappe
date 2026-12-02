@@ -91,17 +91,35 @@ def catalogue(include_stock=True, item_group=None, limit=None):
     }
 
 
+def selling_currency(settings):
+    """The currency an order is actually priced in.
+
+    The price list decides this, not the company: a company whose books are in
+    one currency can still sell on an INR price list, and the rates the matcher
+    quotes come from that price list. Falls back to the company default.
+    """
+    if settings.selling_price_list:
+        pl_currency = frappe.db.get_value(
+            "Price List", settings.selling_price_list, "currency")
+        if pl_currency:
+            return pl_currency
+    if settings.company:
+        return frappe.get_cached_value("Company", settings.company,
+                                       "default_currency") or "INR"
+    return "INR"
+
+
 def _settings_payload(settings):
     return {
         "company": settings.company,
         "price_list": settings.selling_price_list,
         "warehouse": settings.warehouse,
-        "currency": frappe.get_cached_value(
-            "Company", settings.company, "default_currency") if settings.company else "INR",
+        "currency": selling_currency(settings),
         "autopost_confidence": flt(settings.autopost_confidence) or 0.82,
         "match_accept_threshold": flt(settings.match_accept_threshold) or 0.72,
         "enforce_credit_limit": bool(settings.enforce_credit_limit),
         "enforce_stock": bool(settings.enforce_stock),
+        "voice_autopost": bool(settings.get("voice_autopost")),
     }
 
 
@@ -259,9 +277,11 @@ def ingest(payload=None):
     doc.original_message = data.get("original_message")
     doc.delivery_note = data.get("delivery_note")
     doc.extraction_method = data.get("extraction_method") or "agent"
+    doc.channel = "voice" if data.get("channel") == "voice" else "text"
+    doc.transcript = data.get("transcript")
+    doc.stt_provider = data.get("stt_provider")
     doc.received_at = now_datetime()
-    doc.currency = frappe.get_cached_value(
-        "Company", settings.company, "default_currency") if settings.company else "INR"
+    doc.currency = selling_currency(settings)
 
     customer = _resolve_customer(data, doc.sender_phone)
     if customer:
@@ -416,7 +436,10 @@ def _validate_order(doc, settings):
         })
         return
 
-    if not doc.customer:
+    # The agent reports its own no_customer blocker and sends it in `issues`,
+    # so adding a second one here showed the dealer the same line twice.
+    reported = {i.code for i in doc.issues if i.code}
+    if not doc.customer and "no_customer" not in reported:
         doc.append("issues", {
             "severity": "Blocker", "code": "no_customer",
             "message": _("Could not identify the customer from the sender's "
@@ -463,6 +486,10 @@ def _validate_order(doc, settings):
 
 def _should_autopost(doc, settings):
     if not doc.customer:
+        return False
+    # A transcript can be wrong in ways nothing downstream can detect, so
+    # voice orders wait for a human unless the client has turned that off.
+    if doc.channel == "voice" and not settings.get("voice_autopost"):
         return False
     if any(i.severity == "Blocker" for i in doc.issues):
         return False
